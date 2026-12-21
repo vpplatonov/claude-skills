@@ -114,6 +114,30 @@ sends after your OK, and marks each one sent or dropped. Set Script Editor's
 notification style to **Alerts** (System Settings → Notifications) so the
 notification stays until you dismiss it.
 
+## Review requests from Slack DMs
+
+Colleagues often ask for a review in a Slack DM instead of on GitHub. The
+`slack-review-requests` skill, run as a Claude desktop-app scheduled task
+(those runs have the Slack connector), reads new DMs and queues each
+requested PR in `~/.claude/repo-pr-watcher.slack-requests.jsonl`. It queues
+a PR only if the sender has an org email (`Org email` domain), and the PR is
+open, not yours, not a release promotion PR, and in a repo cloned in the
+workspace.
+
+On each tick the watcher reads that queue. If any PRs are queued, it runs
+without the pre-check and passes them to `repo-pr-approve` as explicit
+targets, which are reviewed even with no GitHub review request. The run
+ends with one `SLACK_RESULT: <id> | <verdict> | <detail>` line per target,
+and the watcher records each result in the queue. The skill's next run
+replies in the request's thread, in the requester's language.
+
+A request that doesn't get a result after 3 runs is reported as failed.
+
+Set up the scheduled task in the desktop app: Scheduled → New task, prompt
+`/personal:slack-review-requests`, every 15 minutes inside the watcher
+window. Press "Run now" once and approve its tools, so later runs don't
+stop to ask.
+
 ## Install / uninstall
 
 ```bash

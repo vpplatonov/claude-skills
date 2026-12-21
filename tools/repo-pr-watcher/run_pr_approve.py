@@ -14,6 +14,7 @@ variables override it. See README.md.
 from __future__ import annotations  # `X | None` on macOS's system python3 (3.9)
 
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -55,6 +56,11 @@ PENDING_DM = "PENDING_DM:"
 # Append-only: that skill records "sent"/"dropped" as extra lines, so a run and
 # the skill writing at the same time never lose an entry.
 PENDING_FILE = Path.home() / ".claude" / "repo-pr-watcher.pending-dms.jsonl"
+# PR reviews colleagues asked for in Slack DMs, queued by the slack-review-requests skill.
+SLACK_QUEUE = (Path(__file__).resolve().parents[2] / "plugins" / "personal" / "skills"
+               / "slack-review-requests" / "scripts" / "slack_requests.py")
+# One line per Slack-requested PR at the end of a run: `SLACK_RESULT: <id> | <verdict> | <detail>`.
+SLACK_RESULT = "SLACK_RESULT:"
 
 # CLAUDE.md key -> (environment override, default)
 KEYS = {
@@ -237,6 +243,30 @@ def applescript_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def slack_queue():
+    """The slack_requests module, or None if it is missing or broken (then no Slack requests are read)."""
+    try:
+        spec = importlib.util.spec_from_file_location("slack_requests", SLACK_QUEUE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception:  # noqa: BLE001 — the GitHub review must keep running without it
+        logging.exception("Cannot load %s — Slack-requested reviews are off this run", SLACK_QUEUE)
+        return None
+    return module
+
+
+def slack_results(output: str, ids: set[str]) -> list[tuple[str, str, str]]:
+    """(id, verdict, detail) for each `SLACK_RESULT:` line about a queued id."""
+    results = []
+    for line in output.splitlines():
+        if SLACK_RESULT not in line:
+            continue
+        fields = [part.strip() for part in line.split(SLACK_RESULT, 1)[1].split("|", 2)]
+        if len(fields) == 3 and fields[0] in ids:
+            results.append((fields[0], fields[1].lower(), fields[2]))
+    return results
+
+
 def precheck(cfg: dict[str, str], now: datetime) -> tuple[bool, str]:
     """(run, why). Fails open: anything unexpected means a full run."""
     if cfg["PR watcher precheck"].lower() == "off":
@@ -262,7 +292,20 @@ def github_only_repos(value: str) -> list[str]:
     return [name.strip() for name in value.split(",") if name.strip()]
 
 
-def automation_directive(workspace: Path, slack_channel: str, github_only: list[str]) -> str:
+def slack_targets_directive(requests: list[dict]) -> str:
+    """Directive lines for PRs a colleague asked for in Slack, or "" if there are none."""
+    if not requests:
+        return ""
+    targets = "\n".join(f"  - {r['repo']}#{r['number']} (request id {r['id']})" for r in requests)
+    return f"""- Explicit targets requested in Slack by a colleague: review each of these PRs as described in the skill's "Explicit targets" section, even if you are not a requested reviewer on GitHub and even if another reviewer is assigned:
+{targets}
+  For each of them, end your output with exactly one line, nothing after `{SLACK_RESULT}` but the fields:
+  {SLACK_RESULT} <request id> | <approved, commented, skipped or failed> | <URL of your approval or comment; for skipped or failed, a one-line reason in English>
+"""
+
+
+def automation_directive(workspace: Path, slack_channel: str, github_only: list[str],
+                         requests: list[dict] | None = None) -> str:
     if github_only:
         no_dm = (
             f" Exception — GitHub-only repos ({', '.join(github_only)}): send NO DM, no Slack message and no "
@@ -288,7 +331,7 @@ def automation_directive(workspace: Path, slack_channel: str, github_only: list[
 {summary}
 - If the Slack connector is unavailable, send no Slack message and instead end your output with one line per message you could not send, exactly in this form, one line each, nothing after `{PENDING_DM}` but the fields:
   {PENDING_DM} <recipient: PR author's GitHub login, or the channel ID> | <repo#number> | <the message text, on one line>
-
+{slack_targets_directive(requests or [])}
 The skill's own "Concurrency lock" step (mkdir/rmdir on {LOCK_DIR}) is the real mutex against a manual run or another tick — follow it exactly, first thing, before step 1.
 """
 
@@ -310,6 +353,9 @@ def main(argv: list[str]) -> None:
             print(f"{key}: {value or '(empty)'}")
         print(f"now={now.isoformat()} in_window={in_window(now, window)} lock={status} "
               f"workspace_exists={workspace.is_dir()} claude={shutil.which('claude')}")
+        queue = slack_queue()
+        requests = queue.queued() if queue else []
+        print(f"slack_requests_queued={len(requests)}")
         run, why = precheck(cfg, now)
         print(f"last_full_run={read_last_run()} precheck={'run' if run else 'skip'} ({why})")
         print(f"claude token: {claude_env()[1]}")
@@ -337,19 +383,28 @@ def main(argv: list[str]) -> None:
         logging.warning("Lock is stale (>%ds old) — removing; a previous run likely crashed", STALE_LOCK_SECONDS)
         LOCK_DIR.rmdir()
 
-    run, why = precheck(cfg, now)
-    if not run:
-        logging.info("Pre-check: %s — skipping", why)
-        return
-    logging.info("Pre-check: %s", why)
+    queue = slack_queue()
+    requests = queue.queued() if queue else []
+    if requests:
+        logging.info("Slack: %d requested PR(s) queued: %s — running without the pre-check", len(requests),
+                     ", ".join(f"{r['repo']}#{r['number']}" for r in requests))
+    else:
+        run, why = precheck(cfg, now)
+        if not run:
+            logging.info("Pre-check: %s — skipping", why)
+            return
+        logging.info("Pre-check: %s", why)
 
     env, token_source = claude_env()
+    if requests:
+        queue.record_attempts([r["id"] for r in requests])
     logging.info("Starting %s run at %s (token: %s)", SKILL, now.isoformat(), token_source)
     try:
         result = subprocess.run(
             [claude, "-p", "--dangerously-skip-permissions",
              "--append-system-prompt",
-             automation_directive(workspace, cfg["Slack channel ID"], github_only_repos(cfg["GitHub-only repos"])),
+             automation_directive(workspace, cfg["Slack channel ID"], github_only_repos(cfg["GitHub-only repos"]),
+                                  requests),
              SKILL],
             cwd=workspace, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS,
         )
@@ -370,6 +425,13 @@ def main(argv: list[str]) -> None:
         save_pending(unsent, now)
         notify(f"{len(unsent)} Slack message(s) not sent: no Slack connector. "
                f"In a Claude session with Slack, run /personal:send-pending-dms")
+    for entry_id, verdict, detail in slack_results(result.stdout, {r["id"] for r in requests}):
+        try:
+            queue.record_result(entry_id, verdict, detail)
+        except ValueError as e:
+            logging.warning("Slack request %s: %s", entry_id, e)
+            continue
+        logging.info("Slack request %s: %s %s", entry_id, verdict, detail)
     # Only a clean run moves the pre-check's "since"; a failed one is retried.
     if result.returncode == 0:
         STATE_FILE.write_text(now.astimezone(timezone.utc).isoformat() + "\n")
