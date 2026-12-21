@@ -116,9 +116,11 @@ notification stays until you dismiss it.
 
 ## Review requests from Slack DMs
 
-Colleagues often ask for a review in a Slack DM instead of on GitHub. The
+Colleagues often ask for a review in Slack instead of on GitHub: in a DM, or
+by @-mentioning you with a PR link in a channel, group DM or thread. The
 `slack-review-requests` skill, run as a Claude desktop-app scheduled task
-(those runs have the Slack connector), reads new DMs and queues each
+(those runs have the Slack connector), reads new DMs and messages that
+@-mention you in channels you're a member of, and queues each
 requested PR in `~/.claude/repo-pr-watcher.slack-requests.jsonl`. It queues
 a PR only if the sender's email domain is in `Slack requester domains`
 (`## repo-* skills` in `~/.claude/CLAUDE.md`; empty turns this off), and the PR is
@@ -130,7 +132,8 @@ without the pre-check and passes them to `repo-pr-approve` as explicit
 targets, which are reviewed even with no GitHub review request. The run
 ends with one `SLACK_RESULT: <id> | <verdict> | <detail>` line per target,
 and the watcher records each result in the queue. The skill's next run
-replies in the request's thread, in the requester's language.
+replies in the request's thread, in the requester's language. PRs in
+`GitHub-only repos` are reviewed too, but get only the 👀, no Slack reply.
 
 A request that doesn't get a result after 3 runs is reported as failed.
 

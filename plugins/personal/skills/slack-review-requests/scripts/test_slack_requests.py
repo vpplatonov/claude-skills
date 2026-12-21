@@ -198,6 +198,53 @@ def test_result_then_reply_then_done(cfg, prs):
         queue.mark_replied(accepted["id"])
 
 
+def test_reply_goes_to_thread_parent(cfg, prs):
+    prs[9] = {}
+    [accepted] = queue.add("U1", COLLEAGUE, "C1", "1797000100.000200", "en", ["core#9"], cfg, ME,
+                           thread_ts="1797000000.000100")["accepted"]
+    queue.record_result(accepted["id"], "approved", "url")
+    [reply] = queue.replies()
+    assert (reply["channel"], reply["ts"], reply["thread_ts"]) == ("C1", "1797000100.000200", "1797000000.000100")
+
+
+def test_top_level_message_is_its_own_thread(cfg, prs):
+    prs[9] = {}
+    [accepted] = add(cfg, ["core#9"])["accepted"]
+    queue.record_result(accepted["id"], "approved", "url")
+    assert queue.replies()[0]["thread_ts"] == "1797000000.000100"
+
+
+def test_entries_from_before_thread_ts_still_reply(cfg, prs):
+    old = {"type": "request", "id": "old1", "created": "2026-12-21T10:00:00+00:00", "requester": "U1",
+           "channel": "D1", "ts": "1.5", "lang": "en", "repo": "example-org/core", "number": 1, "url": "u"}
+    queue.append([old])
+    queue.record_result("old1", "approved", "url")
+    [reply] = queue.replies()
+    assert (reply["thread_ts"], reply["github_only"]) == ("1.5", False)
+
+
+def test_github_only_repo_is_queued_but_flagged(cfg, prs):
+    cfg["GitHub-only repos"] = "Core, other"
+    prs[9] = {}
+    [accepted] = add(cfg, ["core#9"])["accepted"]
+    assert accepted["github_only"] is True
+    assert queue.queued()[0]["github_only"] is True
+    queue.record_result(accepted["id"], "approved", "url")
+    assert queue.replies()[0]["github_only"] is True
+
+
+def test_placeholder_github_only_flags_nothing(cfg, prs):
+    cfg["GitHub-only repos"] = "<repo>, <repo> or empty"
+    prs[9] = {}
+    assert add(cfg, ["core#9"])["accepted"][0]["github_only"] is False
+
+
+def test_cli_refuses_bad_thread_ts(workspace):
+    with pytest.raises(ValueError):
+        queue.main(["add", "--requester", "U1", "--email", COLLEAGUE, "--channel", "C1", "--ts", "1.0",
+                    "--thread-ts", "parent", "--lang", "en", "--pr", "core#1"])
+
+
 def test_unknown_verdict_refused(workspace):
     with pytest.raises(ValueError):
         queue.record_result("abc", "merged", "")

@@ -29,7 +29,7 @@ PR workflows — invoke by name or just ask:
 - /personal:repo-pr-approve — "what do I need to review": checks out each PR, runs tests, tamper-tests guardrails, posts a comment or approval only after your OK.
 - /personal:repo-code-review — run right after `gh pr create`: Opus review-and-fix loop, then one Fable final pass.
 - /personal:github-email-routing — org GitHub emails to your org inbox, personal ones stay in your personal inbox.
-- /personal:slack-review-requests — Slack bridge for the PR watcher: queues review requests from your DMs and replies with the result. Run it as a desktop-app scheduled task every 15 minutes.
+- /personal:slack-review-requests — Slack bridge for the PR watcher: queues review requests from your DMs and channel @-mentions and replies with the result. Run it as a desktop-app scheduled task every 15 minutes.
 - /personal:send-pending-dms — send the Slack DMs the PR watcher couldn't send, after your OK.
 - /personal:gh-notifications — "what's new on GitHub": unread notifications for your org, sorted into what needs you vs. noise.
 - /personal:repo-pull — sync every local repo to the release branch (or default branch), stashing dirty trees safely.
