@@ -15,8 +15,12 @@ QUEUE_FILE is append-only, one JSON object per line:
     {"type": "result", "id", "verdict", "detail", "at"}  approved|commented|skipped|failed
     {"type": "replied", "id", "at"}                      the Slack reply went out
 
-    slack_requests.py last-check                 Unix ts of the newest DM already handled ("" if none)
-    slack_requests.py set-last-check <ts>
+    slack_requests.py last-check [--kind dm|mentions]           Unix ts of the newest message already
+                                                                handled ("" if none)
+    slack_requests.py set-last-check <ts> [--kind dm|mentions]
+    slack_requests.py mentions-due      "yes" if the @-mention search is due (`Slack mention interval`,
+                                        default 1h, since `mentions-ran`), else "no"
+    slack_requests.py mentions-ran      record that the @-mention search ran now
     slack_requests.py add --requester U.. --email E --channel C|D|G.. --ts T [--thread-ts P] --lang L
                           --pr REF [--pr REF ...]
         REF: a PR URL, owner/repo#n, repo#n, or a range repo#n-m (at most MAX_RANGE PRs).
@@ -34,11 +38,16 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 QUEUE_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-requests.jsonl"
 LAST_CHECK_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-last-check"
+MENTION_CHECK_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-mention-check"
+MENTION_RAN_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-mention-ran"
+MENTION_INTERVAL_KEY = "Slack mention interval"  # e.g. 30m, 1h; channel search runs at most this often
+MENTION_INTERVAL_DEFAULT = "1h"
 CLAUDE_MD = Path.home() / ".claude" / "CLAUDE.md"
 DOMAINS_KEY = "Slack requester domains"  # comma-separated; empty = queue nothing
 MAX_RANGE = 10        # PRs one range ("1369-1377") may expand to
@@ -92,6 +101,27 @@ def requester_domains(cfg: dict[str, str]) -> list[str]:
     if is_placeholder(value):
         sys.exit(f"'{DOMAINS_KEY}' is a placeholder in {CLAUDE_MD} — run /personal:init-personal-skills")
     return [d.strip().lstrip("@").lower() for d in value.split(",") if d.strip()]
+
+
+def parse_interval(value: str) -> int:
+    match = re.fullmatch(r"(\d+)\s*([smh]?)", value.strip())
+    if not match:
+        sys.exit(f"'{MENTION_INTERVAL_KEY}' must look like 30m, 1h or 600s, got {value!r}")
+    return int(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[match[2]]
+
+
+def mentions_due(cfg: dict[str, str], now: float) -> bool:
+    value = cfg.get(MENTION_INTERVAL_KEY, "")
+    interval = parse_interval(value if value and not is_placeholder(value) else MENTION_INTERVAL_DEFAULT)
+    try:
+        last = float(MENTION_RAN_FILE.read_text().strip())
+    except (OSError, ValueError):
+        return True
+    return now - last >= interval
+
+
+def check_file(kind: str) -> Path:
+    return MENTION_CHECK_FILE if kind == "mentions" else LAST_CHECK_FILE
 
 
 def read_lines() -> list[dict]:
@@ -285,8 +315,12 @@ def my_login() -> str:
 def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("last-check")
-    commands.add_parser("set-last-check").add_argument("ts")
+    commands.add_parser("last-check").add_argument("--kind", choices=("dm", "mentions"), default="dm")
+    setter = commands.add_parser("set-last-check")
+    setter.add_argument("ts")
+    setter.add_argument("--kind", choices=("dm", "mentions"), default="dm")
+    commands.add_parser("mentions-due")
+    commands.add_parser("mentions-ran")
     adder = commands.add_parser("add")
     for name in ("requester", "email", "channel", "ts", "lang"):
         adder.add_argument(f"--{name}", required=True)
@@ -298,11 +332,18 @@ def main(argv: list[str]) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "last-check":
-        print(LAST_CHECK_FILE.read_text().strip() if LAST_CHECK_FILE.exists() else "")
+        path = check_file(args.kind)
+        print(path.read_text().strip() if path.exists() else "")
     elif args.command == "set-last-check":
         float(args.ts)  # refuse anything that is not a Slack/Unix timestamp
-        LAST_CHECK_FILE.parent.mkdir(parents=True, exist_ok=True)
-        LAST_CHECK_FILE.write_text(args.ts + "\n")
+        path = check_file(args.kind)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(args.ts + "\n")
+    elif args.command == "mentions-due":
+        print("yes" if mentions_due(read_config(), time.time()) else "no")
+    elif args.command == "mentions-ran":
+        MENTION_RAN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        MENTION_RAN_FILE.write_text(f"{time.time():.0f}\n")
     elif args.command == "add":
         if args.thread_ts:
             float(args.thread_ts)  # refuse anything that is not a Slack timestamp
