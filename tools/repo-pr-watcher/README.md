@@ -94,6 +94,22 @@ macOS shows a notification, at most once a day
 https://claude.ai/settings/claude-code; after a new `setup-token`, rerun the
 `security` line above (`-U` replaces the old item).
 
+## Slack messages without a Slack connector
+
+A `setup-token` token can't load claude.ai connectors, so a scheduled run
+usually has no Slack. Slack's own MCP server (`mcp.slack.com`) needs a
+pre-registered Slack app, so `claude mcp add` alone doesn't help either.
+
+The run then sends no Slack message. It prints one line per message it
+could not send, and the watcher logs each as a `WARNING` and shows one macOS
+notification:
+
+```
+Slack message not sent (no Slack connector): <GitHub login or channel ID> | <repo#number> | <message>
+```
+
+Send those by hand, or ask a Claude session that has Slack to send them.
+
 ## Install / uninstall
 
 ```bash

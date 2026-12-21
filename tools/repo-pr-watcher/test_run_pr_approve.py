@@ -202,3 +202,25 @@ def test_auth_alert_sent_once_a_day(tmp_path, monkeypatch):
     watcher.alert_auth_failure("2026-12-21")
     watcher.alert_auth_failure("2026-12-22")
     assert [call[0] for call in fake.calls] == ["osascript", "osascript"]
+
+
+def test_directive_asks_for_pending_dm_lines():
+    text = watcher.automation_directive(Path("/ws"), "D000", [])
+    assert "PENDING_DM: <recipient" in text
+    assert "Skip it if the Slack connector is unavailable" not in text
+
+
+def test_pending_dm_lines_are_extracted():
+    output = "Approved both PRs.\n- PENDING_DM: alice | core#1402 | Approved, ready to merge\nPENDING_DM: D000 | core#1402 | summary\nDone."
+    assert watcher.pending_dms(output) == ["alice | core#1402 | Approved, ready to merge", "D000 | core#1402 | summary"]
+
+
+def test_no_pending_dm_lines():
+    assert watcher.pending_dms("Approved both PRs. Sent the DMs.") == []
+
+
+def test_notification_text_is_quoted_for_applescript(monkeypatch):
+    fake = FakeRun()
+    monkeypatch.setattr(watcher.subprocess, "run", fake)
+    watcher.notify('say "hi" \\ bye')
+    assert fake.calls[0][2] == 'display notification "say \\"hi\\" \\\\ bye" with title "repo-pr-watcher"'
