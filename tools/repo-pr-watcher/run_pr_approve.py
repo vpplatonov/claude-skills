@@ -47,6 +47,8 @@ KEYCHAIN_SERVICE = "claude-pr-watcher-token"
 AUTH_FAILURE = "Failed to authenticate"
 # Date (YYYY-MM-DD) of the last auth-failure notification: at most one a day.
 AUTH_ALERT_FILE = Path.home() / ".claude" / "repo-pr-watcher.auth-alerted"
+# A run with no Slack connector prints one such line per message it could not send.
+PENDING_DM = "PENDING_DM:"
 
 # CLAUDE.md key -> (environment override, default)
 KEYS = {
@@ -186,16 +188,29 @@ def alert_auth_failure(today: str) -> None:
             return
     except OSError:
         pass
-    message = (f"Claude sign-in failed, no PR reviews are running. Run `claude setup-token` and save it: "
-               f"security add-generic-password -U -a $USER -s {KEYCHAIN_SERVICE} -w")
+    notify(f"Claude sign-in failed, no PR reviews are running. Run `claude setup-token` and save it: "
+           f"security add-generic-password -U -a $USER -s {KEYCHAIN_SERVICE} -w")
+    AUTH_ALERT_FILE.write_text(today + "\n")
+
+
+def pending_dms(output: str) -> list[str]:
+    """The `PENDING_DM:` lines of a run's output, without the marker."""
+    return [line.split(PENDING_DM, 1)[1].strip() for line in output.splitlines() if PENDING_DM in line]
+
+
+def notify(message: str) -> None:
+    """Best-effort macOS notification; does nothing elsewhere."""
     try:
         subprocess.run(
-            ["osascript", "-e", f'display notification "{message}" with title "repo-pr-watcher"'],
+            ["osascript", "-e", f"display notification {applescript_string(message)} with title \"repo-pr-watcher\""],
             capture_output=True, timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return
-    AUTH_ALERT_FILE.write_text(today + "\n")
+        pass
+
+
+def applescript_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def precheck(cfg: dict[str, str], now: datetime) -> tuple[bool, str]:
@@ -245,8 +260,10 @@ def automation_directive(workspace: Path, slack_channel: str, github_only: list[
 - Skip every "wait for the user's go-ahead" pause in the skill's instructions. Once the review protocol reaches a verdict for a PR (Round 1 finding, or Round 2 clean/finding), post it immediately (comment or approve) without asking.
 - Isolation: never check out a PR branch in the existing working directory at {workspace}/<repo>. Use `git worktree add {workspace}/<repo>/.review-worktrees/pr-<number> <branch-or-sha>` and do all checkout/testing/tamper-testing inside that worktree; remove it when done (`git worktree remove --force <path>`, plus any throwaway tracking branch). Never run `git checkout` or `git stash` in the primary working directory.
 - Slack, two independent sends:
-  1. Per-PR author DM (the skill's "Notify the requester in Slack" step): whenever a comment or approval actually posts to GitHub, send that PR's author their short DM as the skill describes, without confirmation. Skip it if the Slack connector is unavailable.{no_dm}
+  1. Per-PR author DM (the skill's "Notify the requester in Slack" step): whenever a comment or approval actually posts to GitHub, send that PR's author their short DM as the skill describes, without confirmation.{no_dm}
 {summary}
+- If the Slack connector is unavailable, send no Slack message and instead end your output with one line per message you could not send, exactly in this form, one line each, nothing after `{PENDING_DM}` but the fields:
+  {PENDING_DM} <recipient: PR author's GitHub login, or the channel ID> | <repo#number> | <the message text, on one line>
 
 The skill's own "Concurrency lock" step (mkdir/rmdir on {LOCK_DIR}) is the real mutex against a manual run or another tick — follow it exactly, first thing, before step 1.
 """
@@ -322,6 +339,12 @@ def main(argv: list[str]) -> None:
     if AUTH_FAILURE in result.stdout + result.stderr:
         logging.error("Claude sign-in failed (token: %s) — see README 'Authentication'", token_source)
         alert_auth_failure(f"{now:%Y-%m-%d}")
+    unsent = pending_dms(result.stdout)
+    for line in unsent:
+        logging.warning("Slack message not sent (no Slack connector): %s", line)
+    if unsent:
+        notify(f"{len(unsent)} Slack message(s) not sent: no Slack connector. "
+               f"Send them by hand; see the 'Slack message not sent' lines in {LOG_DIR}/{now:%Y-%m-%d}.log")
     # Only a clean run moves the pre-check's "since"; a failed one is retried.
     if result.returncode == 0:
         STATE_FILE.write_text(now.astimezone(timezone.utc).isoformat() + "\n")
