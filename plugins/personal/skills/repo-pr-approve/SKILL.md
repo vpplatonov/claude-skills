@@ -1,6 +1,6 @@
 ---
 name: repo-pr-approve
-description: Deep-verify and review open PRs across org repos where you're a requested reviewer (not the author) — checks out each branch, actually runs the test/lint suite, tamper-tests any claimed guardrails, cross-checks PR-body claims against measured reality. A finding in that first pass gets posted as a PR comment and stops there; a clean first pass gets exactly one more independent check, run as a fresh subagent on the model picked by model routing for that PR (or this session's model if routing is off or no rule matches; falls back to opus if that model can't run), before either approving (clean) or commenting and stopping (finding) — always with your go-ahead before anything posts. Invoke when the user asks to "review the PRs waiting on me", "check what I need to review", "/repo-pr-approve", or similar.
+description: Deep-verify and review open PRs across org repos where you're a requested reviewer (not the author), or PRs named explicitly (arguments, or Slack requests queued for the watcher) — checks out each branch, actually runs the test/lint suite, tamper-tests any claimed guardrails, cross-checks PR-body claims against measured reality. A finding in that first pass gets posted as a PR comment and stops there; a clean first pass gets exactly one more independent check, run as a fresh subagent on the model picked by model routing for that PR (or this session's model if routing is off or no rule matches; falls back to opus if that model can't run), before either approving (clean) or commenting and stopping (finding) — always with your go-ahead before anything posts. Invoke when the user asks to "review the PRs waiting on me", "check what I need to review", "/repo-pr-approve", or similar.
 ---
 
 # Reviewing other people's PRs (org repos)
@@ -104,6 +104,30 @@ they never run the review protocol at the same time:
   — on normal completion, a Round 1 stop, a Round 2 stop, or any error.
   Never leave it behind.
 
+## Explicit targets
+
+Sometimes a PR is named directly instead of found by step 1's searches: as
+arguments (`/personal:repo-pr-approve owner/repo#123 repo#124`), or by the
+unattended watcher's directive for PRs a colleague asked for in a Slack DM
+(queued by `slack-review-requests`). The request itself is the reason to
+look, so:
+
+- Add each one to step 1's merged list, tagged **explicit**. A PR that is
+  also found by a search keeps both tags.
+- Before anything else, confirm it is open and not yours
+  (`gh pr view <n> --repo <owner>/<name> --json state,author`). If not, skip
+  it with that reason.
+- Step 2 treats **explicit** like a review-requested match: the plain
+  dedup check, never the three-condition commenter gate. If nothing changed
+  since your last comment or approval, skip it and give the URL of that
+  comment or approval as the reason, so the requester can find it.
+- Not being a requested reviewer on GitHub, or another reviewer already
+  being assigned, is no reason to skip it.
+- Everything else is unchanged: Round 1 / Round 2, the worktree rule, the
+  author's Slack notice.
+- When the watcher's directive asks for a `SLACK_RESULT:` line per target,
+  print exactly one per target at the end, including targets you skipped.
+
 ## Algorithm
 
 Step 2 is a dedup/inclusion gate that runs per PR before anything else.
@@ -154,7 +178,9 @@ rule matches; opus if that model can't run) happens at all.
    touchpoint check (skip only if nothing changed since your last comment
    or review on it), never the stricter three-condition inclusion gate.
 
-   Merge all three lists, deduplicating by repo + PR number, and tag each
+   Add any **explicit targets** (see "Explicit targets" above).
+
+   Merge all the lists, deduplicating by repo + PR number, and tag each
    PR with which source(s) matched — step 2 treats a comment-only match
    (from the second query alone) differently from every other case. Unlike
    `repo-pr-review`, do **not** blanket-skip drafts — a draft with an
