@@ -147,3 +147,58 @@ def test_trailing_html_comment_is_not_a_placeholder(tmp_path, monkeypatch):
     monkeypatch.setattr(watcher, "CLAUDE_MD", path)
     monkeypatch.delenv("REPO_WATCHER_WORKSPACE", raising=False)
     assert watcher.load_config()["Local workspace"] == "~/workspace/acme/"
+
+
+class FakeRun:
+    """Stands in for subprocess.run; records each call's argv."""
+
+    def __init__(self, returncode=0, stdout=""):
+        self.returncode, self.stdout, self.calls = returncode, stdout, []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        return type("Result", (), {"returncode": self.returncode, "stdout": self.stdout, "stderr": ""})()
+
+
+def test_env_token_wins_over_keychain(monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "from-env")
+    fake = FakeRun(stdout="from-keychain\n")
+    monkeypatch.setattr(watcher.subprocess, "run", fake)
+    env, source = watcher.claude_env()
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], source, fake.calls) == ("from-env", "environment", [])
+
+
+def test_keychain_token_used_when_env_unset(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    fake = FakeRun(stdout="from-keychain\n")
+    monkeypatch.setattr(watcher.subprocess, "run", fake)
+    env, source = watcher.claude_env()
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "from-keychain"
+    assert "from-keychain" not in source
+    assert fake.calls == [["security", "find-generic-password", "-s", "claude-pr-watcher-token", "-w"]]
+
+
+def test_missing_keychain_item_leaves_env_unset(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(watcher.subprocess, "run", FakeRun(returncode=44))
+    env, source = watcher.claude_env()
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert source.startswith("none")
+
+
+def test_no_security_binary_means_no_token(monkeypatch):
+    def run(*args, **kwargs):
+        raise FileNotFoundError("security")
+
+    monkeypatch.setattr(watcher.subprocess, "run", run)
+    assert watcher.keychain_token() == ""
+
+
+def test_auth_alert_sent_once_a_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(watcher, "AUTH_ALERT_FILE", tmp_path / "alerted")
+    fake = FakeRun()
+    monkeypatch.setattr(watcher.subprocess, "run", fake)
+    watcher.alert_auth_failure("2026-12-21")
+    watcher.alert_auth_failure("2026-12-21")
+    watcher.alert_auth_failure("2026-12-22")
+    assert [call[0] for call in fake.calls] == ["osascript", "osascript"]

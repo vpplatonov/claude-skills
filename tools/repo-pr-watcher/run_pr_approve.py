@@ -39,6 +39,14 @@ STATE_FILE = Path.home() / ".claude" / "repo-pr-watcher.last-run"
 # No "author": that is activity on your own PRs, which repo-pr-approve always
 # skips, so it could only start runs that never act.
 ACTIVE_REASONS = {"review_requested", "mention", "team_mention", "assign", "comment"}
+# Long-lived token from `claude setup-token`, used when CLAUDE_CODE_OAUTH_TOKEN
+# is not set. A normal `claude auth login` session expires and cannot be
+# renewed headlessly, so unattended runs need this token.
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+KEYCHAIN_SERVICE = "claude-pr-watcher-token"
+AUTH_FAILURE = "Failed to authenticate"
+# Date (YYYY-MM-DD) of the last auth-failure notification: at most one a day.
+AUTH_ALERT_FILE = Path.home() / ".claude" / "repo-pr-watcher.auth-alerted"
 
 # CLAUDE.md key -> (environment override, default)
 KEYS = {
@@ -147,6 +155,49 @@ def org_activity(org: str, since: datetime) -> list[str]:
     return hits
 
 
+def keychain_token() -> str:
+    """Token from the macOS login Keychain, or "" if absent or not on macOS."""
+    try:
+        result = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def claude_env() -> tuple[dict[str, str], str]:
+    """(environment for claude, where its token came from). Never logs the token."""
+    env = dict(os.environ)
+    if env.get(TOKEN_ENV):
+        return env, "environment"
+    token = keychain_token()
+    if not token:
+        return env, "none (claude falls back to its own login, which expires)"
+    env[TOKEN_ENV] = token
+    return env, f"Keychain item {KEYCHAIN_SERVICE!r}"
+
+
+def alert_auth_failure(today: str) -> None:
+    """macOS notification about a failed sign-in, at most once a day."""
+    try:
+        if AUTH_ALERT_FILE.read_text().strip() == today:
+            return
+    except OSError:
+        pass
+    message = (f"Claude sign-in failed, no PR reviews are running. Run `claude setup-token` and save it: "
+               f"security add-generic-password -U -a $USER -s {KEYCHAIN_SERVICE} -w")
+    try:
+        subprocess.run(
+            ["osascript", "-e", f'display notification "{message}" with title "repo-pr-watcher"'],
+            capture_output=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    AUTH_ALERT_FILE.write_text(today + "\n")
+
+
 def precheck(cfg: dict[str, str], now: datetime) -> tuple[bool, str]:
     """(run, why). Fails open: anything unexpected means a full run."""
     if cfg["PR watcher precheck"].lower() == "off":
@@ -220,6 +271,7 @@ def main(argv: list[str]) -> None:
               f"workspace_exists={workspace.is_dir()} claude={shutil.which('claude')}")
         run, why = precheck(cfg, now)
         print(f"last_full_run={read_last_run()} precheck={'run' if run else 'skip'} ({why})")
+        print(f"claude token: {claude_env()[1]}")
         print("(dry run — claude was NOT invoked)")
         return
 
@@ -250,14 +302,15 @@ def main(argv: list[str]) -> None:
         return
     logging.info("Pre-check: %s", why)
 
-    logging.info("Starting %s run at %s", SKILL, now.isoformat())
+    env, token_source = claude_env()
+    logging.info("Starting %s run at %s (token: %s)", SKILL, now.isoformat(), token_source)
     try:
         result = subprocess.run(
             [claude, "-p", "--dangerously-skip-permissions",
              "--append-system-prompt",
              automation_directive(workspace, cfg["Slack channel ID"], github_only_repos(cfg["GitHub-only repos"])),
              SKILL],
-            cwd=workspace, capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS,
+            cwd=workspace, env=env, capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         logging.error("Run timed out after %d minutes", RUN_TIMEOUT_SECONDS // 60)
@@ -266,6 +319,9 @@ def main(argv: list[str]) -> None:
     logging.info("STDOUT:\n%s", result.stdout)
     if result.stderr:
         logging.info("STDERR:\n%s", result.stderr)
+    if AUTH_FAILURE in result.stdout + result.stderr:
+        logging.error("Claude sign-in failed (token: %s) — see README 'Authentication'", token_source)
+        alert_auth_failure(f"{now:%Y-%m-%d}")
     # Only a clean run moves the pre-check's "since"; a failed one is retried.
     if result.returncode == 0:
         STATE_FILE.write_text(now.astimezone(timezone.utc).isoformat() + "\n")
