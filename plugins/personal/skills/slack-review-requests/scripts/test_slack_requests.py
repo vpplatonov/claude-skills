@@ -31,6 +31,8 @@ def workspace(tmp_path, monkeypatch):
     (root / "core" / ".git").mkdir(parents=True)
     monkeypatch.setattr(queue, "QUEUE_FILE", tmp_path / "queue.jsonl")
     monkeypatch.setattr(queue, "LAST_CHECK_FILE", tmp_path / "last-check")
+    monkeypatch.setattr(queue, "MENTION_CHECK_FILE", tmp_path / "mention-check")
+    monkeypatch.setattr(queue, "MENTION_RAN_FILE", tmp_path / "mention-ran")
     return root
 
 
@@ -273,6 +275,35 @@ def test_last_check_round_trip(workspace, capsys):
     assert capsys.readouterr().out.strip() == "1797000000.000100"
     with pytest.raises(ValueError):
         queue.main(["set-last-check", "yesterday"])
+
+
+def test_mention_position_is_separate(workspace, capsys):
+    queue.main(["set-last-check", "100.1"])
+    queue.main(["set-last-check", "50.5", "--kind", "mentions"])
+    queue.main(["last-check", "--kind", "mentions"])
+    queue.main(["last-check"])
+    assert capsys.readouterr().out.split() == ["50.5", "100.1"]
+
+
+@pytest.mark.parametrize(("value", "elapsed", "due"), [
+    ("", 3599, False), ("", 3600, True), ("15m", 900, True), ("15m", 899, False), ("<interval>", 3600, True),
+])
+def test_mentions_due(workspace, value, elapsed, due):
+    queue.MENTION_RAN_FILE.write_text("1000\n")
+    assert queue.mentions_due({"Slack mention interval": value}, 1000 + elapsed) is due
+
+
+def test_mentions_due_first_time_and_after_ran(workspace, capsys, monkeypatch):
+    monkeypatch.setattr(queue, "CLAUDE_MD", workspace / "missing.md")
+    queue.main(["mentions-due"])
+    queue.main(["mentions-ran"])
+    queue.main(["mentions-due"])
+    assert capsys.readouterr().out.split() == ["yes", "no"]
+
+
+def test_bad_interval_stops(workspace):
+    with pytest.raises(SystemExit, match="must look like"):
+        queue.mentions_due({"Slack mention interval": "hourly"}, 0)
 
 
 # Watcher side

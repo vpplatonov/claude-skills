@@ -30,6 +30,8 @@ branch`, `Release branch` and `GitHub-only repos` from the `## repo-*
 skills` section of `~/.claude/CLAUDE.md`. `Q` reads what it needs itself.
 `Slack requester domains` (e.g. `example.com, example.org`) lists the email
 domains whose Slack users may request reviews; empty queues nothing.
+Optional `Slack mention interval` (default `1h`, e.g. `30m`) sets how often
+the channel @-mention search runs; DMs are checked on every run.
 
 ## Safety
 
@@ -45,17 +47,23 @@ listed in the steps below.
    `slack_read_user_profile`, `slack_send_message`) → say so and stop.
 2. **Find your Slack user ID** with `slack_read_user_profile` and no user
    ID. Call it `ME`.
-3. **New messages.** `Q last-check` gives a Unix timestamp. If it's empty,
-   use now minus 2 hours: never work through an older backlog. Run two
-   searches with `slack_search_public_and_private`, both with `after:
-   <last-check>`, `sort: "timestamp"`, `sort_dir: "asc"`, `include_context:
-   false`, `natural_language_query: ""`, and paging with `cursor`:
-   - **DMs:** `channel_types: "im"`, `keywords: []`, `filters: ""`.
-   - **Mentions:** `channel_types: "public_channel,private_channel,mpim"`,
-     `keywords: ["<@ME>"]` (your ID in Slack's mention form), `filters: ""`,
-     `only_my_channels: true`.
+3. **New messages.** Two searches with `slack_search_public_and_private`,
+   each with its own read position: `Q last-check --kind dm` and `Q
+   last-check --kind mentions` each give a Unix timestamp. If one is empty,
+   use now minus 2 hours for it: never work through an older backlog. Both
+   searches use `after: <that search's last-check>`, `sort: "timestamp"`,
+   `sort_dir: "asc"`, `include_context: false`, `natural_language_query:
+   ""`, and paging with `cursor`.
+   - **DMs, every run:** `channel_types: "im"`, `keywords: []`, `filters: ""`.
+   - **Mentions, only if `Q mentions-due` prints `yes`** (at most once per
+     `Slack mention interval`, default `1h`): `channel_types:
+     "public_channel,private_channel,mpim"`, `keywords: ["<@ME>"]` (your ID
+     in Slack's mention form), `filters: ""`, `only_my_channels: true`. Run
+     `Q mentions-ran` right after it. Its own read position means a mention
+     posted between checks is found on the next one.
 
-   Merge both lists, drop duplicates, and sort by `ts`. Keep messages whose
+   Merge the lists, drop duplicates, and sort by `ts`. Remember which search
+   found each message: DM or mention. Keep messages whose
    sender is not `ME` and not a bot, and whose `ts` is greater than
    last-check. Drop messages in Slack Connect channels (shared with another
    organization). For each message you need the sender user ID, the channel
@@ -98,9 +106,10 @@ listed in the steps below.
    6. **React**: at least one PR accepted → `slack_add_reaction` with emoji
       `eyes` on that message. None accepted → no reaction and no reply. The
       rejections go in the report only.
-   7. `Q set-last-check <message ts>`, right after each message, so a run
-      that stops halfway never handles a message twice.
-   If no new messages are left, set last-check to the newest `ts` the search
+   7. `Q set-last-check <message ts> --kind <dm or mentions>` (the search
+      that found it), right after each message, so a run that stops halfway
+      never handles a message twice.
+   Then, for each search that ran, set its last-check to the newest `ts` it
    returned, if any.
 5. **Thread replies.** `Q replies` lists finished requests with `verdict`
    and `detail`. First, for each `github_only` entry, run `Q mark-replied

@@ -120,7 +120,8 @@ Colleagues often ask for a review in Slack instead of on GitHub: in a DM, or
 by @-mentioning you with a PR link in a channel, group DM or thread. The
 `slack-review-requests` skill, run as a Claude desktop-app scheduled task
 (those runs have the Slack connector), reads new DMs and messages that
-@-mention you in channels you're a member of, and queues each
+@-mention you in channels you're a member of (that search runs at most once
+per `Slack mention interval`, default `1h`), and queues each
 requested PR in `~/.claude/repo-pr-watcher.slack-requests.jsonl`. It queues
 a PR only if the sender's email domain is in `Slack requester domains`
 (`## repo-* skills` in `~/.claude/CLAUDE.md`; empty turns this off), and the PR is

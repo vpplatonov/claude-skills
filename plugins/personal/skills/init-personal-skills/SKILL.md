@@ -38,6 +38,7 @@ Only if the user opts into the unattended PR watcher (step 7), also:
 - PR watcher precheck: on
 - PR watcher max skip: 6h
 - Slack requester domains: <domain>, <domain> or empty
+- Slack mention interval: 1h
 ```
 
 | Key | Used by | Default suggestion |
@@ -54,6 +55,7 @@ Only if the user opts into the unattended PR watcher (step 7), also:
 | Org email | per-folder git commit email (step 8), `github-email-routing`; company-specific | none — always asked, empty allowed |
 | PR watcher window / timezone / interval / precheck / max skip | `tools/repo-pr-watcher` only | any time / system local / `30m` / `on` / `6h` |
 | Slack requester domains | `slack-review-requests` (Slack bridge for the watcher): email domains whose Slack users may request a PR review by DM; company-specific | domain of `Org email` if already known, else none — always asked, empty allowed (= no Slack requests) |
+| Slack mention interval | `slack-review-requests`: how often the channel @-mention search runs (DMs are checked every run) | `1h` |
 
 ## Steps
 
@@ -127,7 +129,9 @@ Only if the user opts into the unattended PR watcher (step 7), also:
    this org; never one from memory or another org. Empty means "no Slack
    requests". If it's not empty, tell the user to set up the bridge as a
    Claude desktop-app scheduled task (`/personal:slack-review-requests`
-   every 15 minutes) after step 10, and that it posts without asking. Never
+   every 15 minutes) after step 10, and that it posts without asking. Also
+   ask for **Slack mention interval**, how often channel @-mentions are
+   checked (default `1h`; DMs are checked every run). Never
    run its `install.sh` yourself — tell the user to run it after step 10, and
    to rerun it whenever the interval changes.
 8. **Git safety defaults and org identity.** Read-only check first:
