@@ -1,6 +1,6 @@
 ---
 name: slack-review-requests
-description: Slack bridge for the unattended repo-pr-watcher — reads new Slack DMs, queues the PR reviews colleagues ask for (sender must have an org email, PR must be open, not yours, in a repo cloned in the workspace), adds 👀, replies in the request's thread with the watcher's verdict in the requester's language, and sends the watcher's pending author DMs. Built to run every 15 minutes as a Claude desktop-app scheduled task (scheduled CLI runs have no Slack connector). Invoke when the user says "/slack-review-requests", "check my DMs for review requests", or from that scheduled task.
+description: Slack bridge for the unattended repo-pr-watcher — reads new Slack DMs, queues the PR reviews colleagues ask for (sender's email domain must be in `Slack requester domains`, PR must be open, not yours, in a repo cloned in the workspace), adds 👀, replies in the request's thread with the watcher's verdict in the requester's language, and sends the watcher's pending author DMs. Built to run every 15 minutes as a Claude desktop-app scheduled task (scheduled CLI runs have no Slack connector). Invoke when the user says "/slack-review-requests", "check my DMs for review requests", or from that scheduled task.
 ---
 
 # Slack review requests → repo-pr-watcher
@@ -16,16 +16,19 @@ connects the two through files under `~/.claude`:
   skill replies in the request's thread, and sends the author DMs the watcher
   saved in `repo-pr-watcher.pending-dms.jsonl`.
 
-The user approved this auto mode on 2026-12-21: no confirmation before the 👀
-reaction, the thread replies, or the pending author DMs.
+Setting this skill up as a scheduled task is the opt-in to auto mode: it
+adds the 👀 reaction, sends the thread replies and sends the pending author
+DMs without asking first.
 
 Helpers, run with `python3`, never edit their files by hand:
 - `Q` = `<this skill's dir>/scripts/slack_requests.py`
 - `P` = `<this skill's dir>/../send-pending-dms/scripts/pending_dms.py`
 
-Config: `GitHub org`, `Local workspace`, `Org email`, `Main branch`,
-`Release branch` and `GitHub-only repos` from the `## repo-* skills` section
-of `~/.claude/CLAUDE.md`. `Q` reads what it needs itself.
+Config: `GitHub org`, `Local workspace`, `Slack requester domains`, `Main
+branch`, `Release branch` and `GitHub-only repos` from the `## repo-*
+skills` section of `~/.claude/CLAUDE.md`. `Q` reads what it needs itself.
+`Slack requester domains` (e.g. `example.com, example.org`) lists the email
+domains whose Slack users may request reviews; empty queues nothing.
 
 ## Safety
 
@@ -66,7 +69,7 @@ listed in the steps below.
       `pl`, …).
    5. **Queue**: `Q add --requester <sender ID> --email <email> --channel
       <channel ID> --ts <message ts> --lang <code> --pr <ref> [--pr <ref> …]`.
-      `Q` makes the checks itself: org email domain, org repo cloned in the
+      `Q` makes the checks itself: sender's email domain in `Slack requester domains`, org repo cloned in the
       workspace, PR open, not yours, not a release promotion PR, at most 10
       PRs per range and 20 per sender per day, nothing queued twice. Never
       queue a PR any other way.

@@ -35,6 +35,7 @@ from pathlib import Path
 QUEUE_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-requests.jsonl"
 LAST_CHECK_FILE = Path.home() / ".claude" / "repo-pr-watcher.slack-last-check"
 CLAUDE_MD = Path.home() / ".claude" / "CLAUDE.md"
+DOMAINS_KEY = "Slack requester domains"  # comma-separated; empty = queue nothing
 MAX_RANGE = 10        # PRs one range ("1369-1377") may expand to
 DAILY_CAP = 20        # PRs one requester may queue per UTC day
 MAX_ATTEMPTS = 3      # watcher runs on one request before it counts as failed
@@ -69,11 +70,23 @@ def read_config() -> dict[str, str]:
     }
 
 
+def is_placeholder(value: str) -> bool:
+    return "<" in value or "your-org" in value
+
+
 def required(cfg: dict[str, str], key: str) -> str:
     value = cfg.get(key, "")
-    if not value or "<" in value or "your-org" in value:
+    if not value or is_placeholder(value):
         sys.exit(f"'{key}' is missing or a placeholder in {CLAUDE_MD} — run /personal:init-personal-skills")
     return value
+
+
+def requester_domains(cfg: dict[str, str]) -> list[str]:
+    """Email domains whose Slack users may request reviews; [] turns the bridge off."""
+    value = cfg.get(DOMAINS_KEY, "")
+    if is_placeholder(value):
+        sys.exit(f"'{DOMAINS_KEY}' is a placeholder in {CLAUDE_MD} — run /personal:init-personal-skills")
+    return [d.strip().lstrip("@").lower() for d in value.split(",") if d.strip()]
 
 
 def read_lines() -> list[dict]:
@@ -205,9 +218,11 @@ def add(requester: str, email: str, channel: str, ts: str, lang: str, refs: list
         cfg: dict[str, str], me: str) -> dict:
     """Validate each reference and queue the ones that pass."""
     org = required(cfg, "GitHub org")
-    domain = required(cfg, "Org email").rsplit("@", 1)[-1].lower()
-    if not email.lower().endswith("@" + domain):
-        return {"accepted": [], "rejected": [{"ref": ref, "reason": f"sender is not a {domain} account"}
+    domains = requester_domains(cfg)
+    if not domains:
+        return {"accepted": [], "rejected": [{"ref": ref, "reason": f"'{DOMAINS_KEY}' is empty"} for ref in refs]}
+    if email.lower().rsplit("@", 1)[-1] not in domains or "@" not in email:
+        return {"accepted": [], "rejected": [{"ref": ref, "reason": f"sender is not a {', '.join(domains)} account"}
                                              for ref in refs]}
     requests = state()[0]
     known = {r["id"] for r in requests}
