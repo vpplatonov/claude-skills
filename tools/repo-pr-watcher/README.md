@@ -101,14 +101,18 @@ usually has no Slack. Slack's own MCP server (`mcp.slack.com`) needs a
 pre-registered Slack app, so `claude mcp add` alone doesn't help either.
 
 The run then sends no Slack message. It prints one line per message it
-could not send, and the watcher logs each as a `WARNING` and shows one macOS
-notification:
+could not send. The watcher logs each as a `WARNING`:
 
 ```
 Slack message not sent (no Slack connector): <GitHub login or channel ID> | <repo#number> | <message>
 ```
 
-Send those by hand, or ask a Claude session that has Slack to send them.
+saves it to `~/.claude/repo-pr-watcher.pending-dms.jsonl`, and shows one
+macOS notification. To send them, run `/personal:send-pending-dms` in a
+Claude session that has Slack (e.g. the desktop app): it shows the drafts,
+sends after your OK, and marks each one sent or dropped. Set Script Editor's
+notification style to **Alerts** (System Settings → Notifications) so the
+notification stays until you dismiss it.
 
 ## Install / uninstall
 

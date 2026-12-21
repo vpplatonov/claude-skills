@@ -13,6 +13,8 @@ variables override it. See README.md.
 """
 from __future__ import annotations  # `X | None` on macOS's system python3 (3.9)
 
+import hashlib
+import json
 import logging
 import os
 import re
@@ -49,6 +51,10 @@ AUTH_FAILURE = "Failed to authenticate"
 AUTH_ALERT_FILE = Path.home() / ".claude" / "repo-pr-watcher.auth-alerted"
 # A run with no Slack connector prints one such line per message it could not send.
 PENDING_DM = "PENDING_DM:"
+# Unsent Slack messages, one JSON object per line, for /personal:send-pending-dms.
+# Append-only: that skill records "sent"/"dropped" as extra lines, so a run and
+# the skill writing at the same time never lose an entry.
+PENDING_FILE = Path.home() / ".claude" / "repo-pr-watcher.pending-dms.jsonl"
 
 # CLAUDE.md key -> (environment override, default)
 KEYS = {
@@ -198,6 +204,24 @@ def pending_dms(output: str) -> list[str]:
     return [line.split(PENDING_DM, 1)[1].strip() for line in output.splitlines() if PENDING_DM in line]
 
 
+def save_pending(lines: list[str], created: datetime) -> None:
+    """Append each `recipient | repo#number | message` line to PENDING_FILE."""
+    stamp = created.astimezone(timezone.utc).isoformat()
+    PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with PENDING_FILE.open("a", encoding="utf-8") as out:
+        for line in lines:
+            fields = [part.strip() for part in line.split("|", 2)]
+            recipient, pr, message = fields if len(fields) == 3 else ("", "", line)
+            entry = {
+                "id": hashlib.sha1(f"{stamp}|{line}".encode()).hexdigest()[:10],
+                "created": stamp,
+                "recipient": recipient,
+                "pr": pr,
+                "message": message,
+            }
+            out.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
 def notify(message: str) -> None:
     """Best-effort macOS notification; does nothing elsewhere."""
     try:
@@ -343,8 +367,9 @@ def main(argv: list[str]) -> None:
     for line in unsent:
         logging.warning("Slack message not sent (no Slack connector): %s", line)
     if unsent:
+        save_pending(unsent, now)
         notify(f"{len(unsent)} Slack message(s) not sent: no Slack connector. "
-               f"Send them by hand; see the 'Slack message not sent' lines in {LOG_DIR}/{now:%Y-%m-%d}.log")
+               f"In a Claude session with Slack, run /personal:send-pending-dms")
     # Only a clean run moves the pre-check's "since"; a failed one is retried.
     if result.returncode == 0:
         STATE_FILE.write_text(now.astimezone(timezone.utc).isoformat() + "\n")

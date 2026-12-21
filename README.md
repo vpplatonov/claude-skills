@@ -77,6 +77,7 @@ Real values live only in that file, never in this repo.
 | `repo-pr-approve` | Deep review of PRs where you're a requested reviewer, including release → main promotion PRs: check out, run tests, tamper-test guardrails, verify PR-body claims; two-round verdict |
 | `repo-code-review` | Self-review loop right after `gh pr create`: Opus review-and-fix loop, then one independent Fable pass |
 | `github-email-routing` | Send one org's GitHub notification emails to the org address (GitHub Custom routing, or a Gmail filter + forward as fallback); checks and verifies read-only, never changes settings itself |
+| `send-pending-dms` | Sends the Slack DMs `tools/repo-pr-watcher` could not send (scheduled runs have no Slack connector): resolves each author's Slack account, shows the drafts, sends after your OK, marks each sent/dropped |
 | `gh-notifications` | Digest of unread GitHub notifications for the configured org: what needs you, activity on your work, FYI noise as counts; PR state checked, next skill suggested. Read-only unless you approve mark-read/unwatch |
 | `repo-pull` | Sync every repo under `~/workspace/<org>/` to `<release-branch>` (or default branch), stashing dirty trees and fast-forwarding submodules |
 | `init-personal-skills` | Set up the placeholders above for a new project and write them to `~/.claude/CLAUDE.md` |
