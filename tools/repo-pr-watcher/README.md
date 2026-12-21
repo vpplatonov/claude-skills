@@ -120,7 +120,8 @@ Colleagues often ask for a review in a Slack DM instead of on GitHub. The
 `slack-review-requests` skill, run as a Claude desktop-app scheduled task
 (those runs have the Slack connector), reads new DMs and queues each
 requested PR in `~/.claude/repo-pr-watcher.slack-requests.jsonl`. It queues
-a PR only if the sender has an org email (`Org email` domain), and the PR is
+a PR only if the sender's email domain is in `Slack requester domains`
+(`## repo-* skills` in `~/.claude/CLAUDE.md`; empty turns this off), and the PR is
 open, not yours, not a release promotion PR, and in a repo cloned in the
 workspace.
 
@@ -136,7 +137,8 @@ A request that doesn't get a result after 3 runs is reported as failed.
 Set up the scheduled task in the desktop app: Scheduled → New task, prompt
 `/personal:slack-review-requests`, every 15 minutes inside the watcher
 window. Press "Run now" once and approve its tools, so later runs don't
-stop to ask.
+stop to ask. The task posts without asking: the 👀 reaction, the
+thread replies, and the author DMs the watcher could not send.
 
 ## Install / uninstall
 

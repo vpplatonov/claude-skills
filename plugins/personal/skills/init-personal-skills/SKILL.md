@@ -1,6 +1,6 @@
 ---
 name: init-personal-skills
-description: Set up the repo-* skills for a new project — ask for (and auto-detect via gh) the GitHub org, local workspace folder, release branch, main branch, promotion repos, the git hand-off rule (default on), the subagent model-routing mode (default rewrite), the company's Slack channel ID, the optional unattended PR watcher, and git safety defaults plus the org email (per-folder commit email), then write them to the `## repo-* skills` section of the user-level ~/.claude/CLAUDE.md after confirmation. Invoke when the user says "/init-personal-skills", "set up the skills for a new project", "switch the repo skills to another org", or when another skill reports placeholder config values.
+description: Set up the repo-* skills for a new project — ask for (and auto-detect via gh) the GitHub org, local workspace folder, release branch, main branch, promotion repos, the git hand-off rule (default on), the subagent model-routing mode (default rewrite), the company's Slack channel ID, the optional unattended PR watcher (and which email domains may request reviews via Slack DM), and git safety defaults plus the org email (per-folder commit email), then write them to the `## repo-* skills` section of the user-level ~/.claude/CLAUDE.md after confirmation. Invoke when the user says "/init-personal-skills", "set up the skills for a new project", "switch the repo skills to another org", or when another skill reports placeholder config values.
 ---
 
 # Initialize the repo-* skills for a project
@@ -37,6 +37,7 @@ Only if the user opts into the unattended PR watcher (step 7), also:
 - PR watcher interval: 30m
 - PR watcher precheck: on
 - PR watcher max skip: 6h
+- Slack requester domains: <domain>, <domain> or empty
 ```
 
 | Key | Used by | Default suggestion |
@@ -52,6 +53,7 @@ Only if the user opts into the unattended PR watcher (step 7), also:
 | GitHub-only repos | repos where review results go to GitHub only: `repo-pr-approve` and `tools/repo-pr-watcher` send the PR author no Slack DM | empty (= author DMs everywhere) |
 | Org email | per-folder git commit email (step 8), `github-email-routing`; company-specific | none — always asked, empty allowed |
 | PR watcher window / timezone / interval / precheck / max skip | `tools/repo-pr-watcher` only | any time / system local / `30m` / `on` / `6h` |
+| Slack requester domains | `slack-review-requests` (Slack bridge for the watcher): email domains whose Slack users may request a PR review by DM; company-specific | domain of `Org email` if already known, else none — always asked, empty allowed (= no Slack requests) |
 
 ## Steps
 
@@ -118,8 +120,15 @@ Only if the user opts into the unattended PR watcher (step 7), also:
    local), the interval (`10m`/`30m`/`1h`, default `30m`), and whether to
    skip ticks with no new org notifications (`PR watcher precheck`, default
    `on`; a full run still happens at least every `PR watcher max skip`,
-   default `6h`). Never run
-   its `install.sh` yourself — tell the user to run it after step 10, and
+   default `6h`). Then ask for **Slack requester domains**: email domains
+   whose Slack users may ask for a PR review by DM, for the
+   `slack-review-requests` bridge (e.g. `example.com`, comma-separated).
+   Suggest the domain of `Org email` if the section already has one for
+   this org; never one from memory or another org. Empty means "no Slack
+   requests". If it's not empty, tell the user to set up the bridge as a
+   Claude desktop-app scheduled task (`/personal:slack-review-requests`
+   every 15 minutes) after step 10, and that it posts without asking. Never
+   run its `install.sh` yourself — tell the user to run it after step 10, and
    to rerun it whenever the interval changes.
 8. **Git safety defaults and org identity.** Read-only check first:
    ```
@@ -182,7 +191,7 @@ Only if the user opts into the unattended PR watcher (step 7), also:
   the user's OK. Never write real org, repo or branch names into the plugin
   repo itself — that's the point of the placeholders.
 - Every value is confirmed by the user; auto-detection only suggests.
-- Company-specific identifiers (org, Slack channel ID, company email) are asked fresh for
+- Company-specific identifiers (org, Slack channel ID, company email, Slack requester domains) are asked fresh for
   each project — never defaulted, never carried over from another project.
   The one exception is the saved copy of the *same* org's section (step 1),
   restoring that project's own values after an update or reset.

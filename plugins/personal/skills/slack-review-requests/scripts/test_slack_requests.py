@@ -22,7 +22,7 @@ queue = load("slack_requests", HERE / "slack_requests.py")
 watcher = load("run_pr_approve", REPO / "tools" / "repo-pr-watcher" / "run_pr_approve.py")
 
 ME = "me-login"
-GD = "maciej@example.com"
+COLLEAGUE = "colleague@example.com"
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def workspace(tmp_path, monkeypatch):
 
 @pytest.fixture
 def cfg(workspace):
-    return {"GitHub org": "example-org", "Local workspace": str(workspace), "Org email": "me@example.com",
+    return {"GitHub org": "example-org", "Local workspace": str(workspace), "Slack requester domains": "example.com",
             "Main branch": "main", "Release branch": "develop"}
 
 
@@ -49,7 +49,7 @@ def prs(monkeypatch):
         number = int(args[3])
         if number not in table:
             return SimpleNamespace(returncode=1, stdout="", stderr="no pull requests found")
-        pr = {"state": "OPEN", "author": {"login": "maciej"}, "baseRefName": "develop",
+        pr = {"state": "OPEN", "author": {"login": "colleague"}, "baseRefName": "develop",
               "headRefName": f"feature/{number}", "url": f"https://github.com/example-org/core/pull/{number}"}
         pr.update(table[number])
         return SimpleNamespace(returncode=0, stdout=json.dumps(pr), stderr="")
@@ -58,7 +58,7 @@ def prs(monkeypatch):
     return table
 
 
-def add(cfg, refs, ts="1797000000.000100", email=GD, requester="U1"):
+def add(cfg, refs, ts="1797000000.000100", email=COLLEAGUE, requester="U1"):
     return queue.add(requester, email, "D1", ts, "en", refs, cfg, ME)
 
 
@@ -102,6 +102,32 @@ def test_sender_outside_org_domain_queues_nothing(cfg, prs):
     result = add(cfg, ["core#1"], email="someone@gmail.com")
     assert result["accepted"] == [] and rejected(result) == {"core#1": "sender is not a example.com account"}
     assert queue.queued() == []
+
+
+@pytest.mark.parametrize("email", ["a@example.com", "a@Other.org"])
+def test_several_domains(cfg, prs, email):
+    cfg["Slack requester domains"] = "example.com, @other.org"
+    prs[1] = {}
+    assert len(add(cfg, ["core#1"], email=email)["accepted"]) == 1
+
+
+def test_empty_domains_turn_the_bridge_off(cfg, prs):
+    cfg["Slack requester domains"] = ""
+    prs[1] = {}
+    result = add(cfg, ["core#1"])
+    assert result["accepted"] == [] and "is empty" in rejected(result)["core#1"]
+
+
+def test_placeholder_domains_stop(cfg, prs):
+    cfg["Slack requester domains"] = "<domain>, <domain> or empty"
+    with pytest.raises(SystemExit, match="init-personal-skills"):
+        add(cfg, ["core#1"])
+
+
+@pytest.mark.parametrize("email", ["", "no-at-sign", "x@sub.example.com"])
+def test_malformed_or_subdomain_email_rejected(cfg, prs, email):
+    prs[1] = {}
+    assert add(cfg, ["core#1"], email=email)["accepted"] == []
 
 
 def test_lookalike_domain_is_rejected(cfg, prs):
