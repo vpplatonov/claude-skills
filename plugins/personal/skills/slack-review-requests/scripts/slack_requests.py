@@ -6,19 +6,24 @@ connector) adds requests; tools/repo-pr-watcher reviews them and records the
 results; the skill then replies in the requester's Slack thread.
 
 QUEUE_FILE is append-only, one JSON object per line:
-    {"type": "request", "id", "created", "requester", "channel", "ts", "lang",
-     "repo": "owner/name", "number", "url"}
+    {"type": "request", "id", "created", "requester", "channel", "ts", "thread_ts", "lang",
+     "repo": "owner/name", "number", "url", "github_only"}
+    ts is the requesting message (gets the 👀); thread_ts is where the reply goes: the
+    thread parent when the request was itself a thread reply, else ts. github_only:
+    the repo is in `GitHub-only repos`, so the request gets no Slack reply.
     {"type": "attempt", "id", "at"}                      a watcher run started on it
     {"type": "result", "id", "verdict", "detail", "at"}  approved|commented|skipped|failed
     {"type": "replied", "id", "at"}                      the Slack reply went out
 
     slack_requests.py last-check                 Unix ts of the newest DM already handled ("" if none)
     slack_requests.py set-last-check <ts>
-    slack_requests.py add --requester U.. --email E --channel D.. --ts T --lang L --pr REF [--pr REF ...]
+    slack_requests.py add --requester U.. --email E --channel C|D|G.. --ts T [--thread-ts P] --lang L
+                          --pr REF [--pr REF ...]
         REF: a PR URL, owner/repo#n, repo#n, or a range repo#n-m (at most MAX_RANGE PRs).
         Prints {"accepted": [...], "rejected": [{"ref", "reason"}]}.
     slack_requests.py queued                     requests the watcher still has to review
     slack_requests.py replies                    requests with a result and no Slack reply yet
+                                                 (github_only ones too: mark them replied, send nothing)
     slack_requests.py mark-replied <id>
 """
 from __future__ import annotations  # `X | None` on macOS's system python3 (3.9)
@@ -141,9 +146,10 @@ def replies() -> list[dict]:
             continue
         if request["id"] in results:
             result = results[request["id"]]
-            out.append({**request, "verdict": result["verdict"], "detail": result["detail"]})
+            out.append({"thread_ts": request["ts"], "github_only": False, **request,
+                        "verdict": result["verdict"], "detail": result["detail"]})
         elif attempts.get(request["id"], 0) >= MAX_ATTEMPTS:
-            out.append({**request, "verdict": "failed",
+            out.append({"thread_ts": request["ts"], "github_only": False, **request, "verdict": "failed",
                         "detail": f"the review did not finish after {MAX_ATTEMPTS} watcher runs"})
     return out
 
@@ -214,8 +220,15 @@ def request_id(channel: str, ts: str, repo: str, number: int) -> str:
     return hashlib.sha1(f"{channel}|{ts}|{repo}|{number}".encode()).hexdigest()[:10]
 
 
+def github_only_repos(cfg: dict[str, str]) -> set[str]:
+    value = cfg.get("GitHub-only repos", "")
+    if is_placeholder(value):
+        return set()
+    return {name.strip().lower() for name in value.split(",") if name.strip()}
+
+
 def add(requester: str, email: str, channel: str, ts: str, lang: str, refs: list[str],
-        cfg: dict[str, str], me: str) -> dict:
+        cfg: dict[str, str], me: str, thread_ts: str = "") -> dict:
     """Validate each reference and queue the ones that pass."""
     org = required(cfg, "GitHub org")
     domains = requester_domains(cfg)
@@ -224,6 +237,7 @@ def add(requester: str, email: str, channel: str, ts: str, lang: str, refs: list
     if email.lower().rsplit("@", 1)[-1] not in domains or "@" not in email:
         return {"accepted": [], "rejected": [{"ref": ref, "reason": f"sender is not a {', '.join(domains)} account"}
                                              for ref in refs]}
+    quiet = github_only_repos(cfg)
     requests = state()[0]
     known = {r["id"] for r in requests}
     today = datetime.now(timezone.utc).date().isoformat()
@@ -250,11 +264,13 @@ def add(requester: str, email: str, channel: str, ts: str, lang: str, refs: list
                 rejected.append({"ref": label, "reason": str(reason)})
                 continue
             record = {"type": "request", "id": entry_id, "created": now_iso(), "requester": requester,
-                      "channel": channel, "ts": ts, "lang": lang, "repo": repo, "number": number, "url": url}
+                      "channel": channel, "ts": ts, "thread_ts": thread_ts or ts, "lang": lang,
+                      "repo": repo, "number": number, "url": url,
+                      "github_only": repo.split("/", 1)[1].lower() in quiet}
             records.append(record)
             known.add(entry_id)
             used += 1
-            accepted.append({"id": entry_id, "pr": label, "url": url})
+            accepted.append({"id": entry_id, "pr": label, "url": url, "github_only": record["github_only"]})
     append(records)
     return {"accepted": accepted, "rejected": rejected}
 
@@ -274,6 +290,7 @@ def main(argv: list[str]) -> None:
     adder = commands.add_parser("add")
     for name in ("requester", "email", "channel", "ts", "lang"):
         adder.add_argument(f"--{name}", required=True)
+    adder.add_argument("--thread-ts", default="")
     adder.add_argument("--pr", action="append", required=True, dest="refs")
     commands.add_parser("queued")
     commands.add_parser("replies")
@@ -287,8 +304,10 @@ def main(argv: list[str]) -> None:
         LAST_CHECK_FILE.parent.mkdir(parents=True, exist_ok=True)
         LAST_CHECK_FILE.write_text(args.ts + "\n")
     elif args.command == "add":
+        if args.thread_ts:
+            float(args.thread_ts)  # refuse anything that is not a Slack timestamp
         result = add(args.requester, args.email, args.channel, args.ts, args.lang, args.refs,
-                     read_config(), my_login())
+                     read_config(), my_login(), args.thread_ts)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif args.command == "queued":
         print(json.dumps(queued(), indent=2, ensure_ascii=False))
