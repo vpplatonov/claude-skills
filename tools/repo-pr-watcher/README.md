@@ -73,6 +73,27 @@ always skips your own PRs, so it could only start runs that never act.
 The `gh-notifications` skill shows the same notifications as a digest
 when you want to look yourself.
 
+## Authentication
+
+A scheduled run is headless, and a normal `claude auth login` session
+expires after a while and can't be renewed without you. When it does, every
+run fails with `Failed to authenticate`. Use a long-lived (1-year) token:
+
+```bash
+claude setup-token                                                        # prints the token once
+security add-generic-password -U -a "$USER" -s claude-pr-watcher-token -w  # paste it (twice)
+```
+
+Each run passes `CLAUDE_CODE_OAUTH_TOKEN` to `claude`: from the environment
+if set, otherwise from that Keychain item. The token never goes into the
+plist or the logs. `--dry-run` shows which source it found (`claude token:`).
+
+If a run still fails to sign in, the log says so with an `ERROR` line and
+macOS shows a notification, at most once a day
+(`~/.claude/repo-pr-watcher.auth-alerted`). Revoke tokens at
+https://claude.ai/settings/claude-code; after a new `setup-token`, rerun the
+`security` line above (`-U` replaces the old item).
+
 ## Install / uninstall
 
 ```bash
