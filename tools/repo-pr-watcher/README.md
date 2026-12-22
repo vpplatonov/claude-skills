@@ -141,8 +141,20 @@ A request that doesn't get a result after 3 runs is reported as failed.
 Set up the scheduled task in the desktop app: Scheduled → New task, prompt
 `/personal:slack-review-requests`, every 15 minutes inside the watcher
 window. Press "Run now" once and approve its tools, so later runs don't
-stop to ask. The task posts without asking: the 👀 reaction, the
-thread replies, and the author DMs the watcher could not send.
+stop to ask. For the skill's Bash commands, add these rules to `permissions.allow`
+in `~/.claude/settings.json` (use your own home directory; the `*` also
+covers later plugin versions):
+
+```json
+"Bash(python3 /Users/<you>/.claude/plugins/cache/vpplatonov-skills/personal/*)",
+"Bash(date +%s)",
+"Bash(gh api users/*)"
+```
+
+While a run waits for an answer, the later ones are skipped.
+
+The task posts without asking: the 👀 reaction, the thread replies, and the
+author DMs the watcher could not send.
 
 ## Install / uninstall
 
